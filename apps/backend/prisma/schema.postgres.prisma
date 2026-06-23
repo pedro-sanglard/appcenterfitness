@@ -1,0 +1,219 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [uuidOssp(map: "uuid-ossp"), vector]
+}
+
+enum UserRole {
+  STUDENT
+  TEACHER
+  ADMIN
+
+  @@map("user_role")
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+
+  @@map("user_status")
+}
+
+enum SyncStatus {
+  PENDING
+  SYNCED
+  CONFLICT
+
+  @@map("sync_status")
+}
+
+model User {
+  id                   String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  name                 String    @db.VarChar(255)
+  email                String    @unique @db.VarChar(255)
+  passwordHash         String    @map("password_hash") @db.VarChar(255)
+  role                 UserRole  @default(STUDENT)
+  status               UserStatus @default(ACTIVE)
+  lastActiveAt         DateTime? @map("last_active_at") @db.Timestamptz
+  termsAcceptedVersion String?   @map("terms_accepted_version") @db.VarChar(50)
+  createdAt            DateTime? @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt            DateTime? @default(now()) @map("updated_at") @db.Timestamptz
+  deletedAt            DateTime? @map("deleted_at") @db.Timestamptz
+
+  workoutTemplates     WorkoutTemplate[]
+  studentWorkouts      StudentWorkout[]     @relation("StudentWorkouts")
+  assignedWorkouts     StudentWorkout[]     @relation("AssignedWorkouts")
+  workoutLogs          WorkoutLog[]
+  feedPosts            FeedPost[]
+  postClaps            PostClap[]
+  feedComments         FeedComment[]
+  clinicalEmbeddings   ClinicalEmbedding[]
+
+  @@index([role, status, lastActiveAt])
+  @@map("users")
+}
+
+model Exercise {
+  id          String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  name        String    @db.VarChar(255)
+  description String?   @db.Text
+  videoUrl    String?   @map("video_url") @db.VarChar(500)
+  category    String?   @db.VarChar(100)
+  createdAt   DateTime? @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime? @default(now()) @map("updated_at") @db.Timestamptz
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz
+
+  templateExercises WorkoutTemplateExercise[]
+  workoutLogSets    WorkoutLogSet[]
+
+  @@map("exercises")
+}
+
+model WorkoutTemplate {
+  id          String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  teacherId   String    @map("teacher_id") @db.Uuid
+  name        String    @db.VarChar(255)
+  description String?   @db.Text
+  difficulty  String?   @db.VarChar(50)
+  createdAt   DateTime? @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime? @default(now()) @map("updated_at") @db.Timestamptz
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz
+
+  teacher     User      @relation(fields: [teacherId], references: [id])
+  exercises   WorkoutTemplateExercise[]
+  studentWorkouts StudentWorkout[]
+
+  @@map("workout_templates")
+}
+
+model WorkoutTemplateExercise {
+  id          String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  templateId  String    @map("template_id") @db.Uuid
+  exerciseId  String    @map("exercise_id") @db.Uuid
+  setsPlanned Int       @map("sets_planned")
+  repsPlanned String    @map("reps_planned") @db.VarChar(50)
+  restSeconds Int       @map("rest_seconds")
+  sortOrder   Int       @map("sort_order")
+  createdAt   DateTime? @default(now()) @map("created_at") @db.Timestamptz
+
+  template    WorkoutTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  exercise    Exercise        @relation(fields: [exerciseId], references: [id])
+
+  @@map("workout_template_exercises")
+}
+
+model StudentWorkout {
+  id          String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  studentId   String    @map("student_id") @db.Uuid
+  templateId  String    @map("template_id") @db.Uuid
+  assignedBy  String?   @map("assigned_by") @db.Uuid
+  isActive    Boolean?  @default(true) @map("is_active")
+  createdAt   DateTime? @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime? @default(now()) @map("updated_at") @db.Timestamptz
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz
+
+  student     User            @relation("StudentWorkouts", fields: [studentId], references: [id])
+  template    WorkoutTemplate @relation(fields: [templateId], references: [id])
+  assigner    User?           @relation("AssignedWorkouts", fields: [assignedBy], references: [id])
+  workoutLogs WorkoutLog[]
+
+  @@index([studentId])
+  @@map("student_workouts")
+}
+
+model WorkoutLog {
+  id               String    @id @db.Uuid
+  studentId        String    @map("student_id") @db.Uuid
+  studentWorkoutId String    @map("student_workout_id") @db.Uuid
+  startedAt        DateTime  @map("started_at") @db.Timestamptz
+  finishedAt       DateTime? @map("finished_at") @db.Timestamptz
+  syncState        SyncStatus? @default(SYNCED) @map("sync_state")
+  createdAt        DateTime? @default(now()) @map("created_at") @db.Timestamptz
+
+  student          User            @relation(fields: [studentId], references: [id])
+  studentWorkout   StudentWorkout  @relation(fields: [studentWorkoutId], references: [id])
+  sets             WorkoutLogSet[]
+  feedPosts        FeedPost[]
+
+  @@index([studentId, syncState])
+  @@map("workout_logs")
+}
+
+model WorkoutLogSet {
+  id            String    @id @db.Uuid
+  workoutLogId  String    @map("workout_log_id") @db.Uuid
+  exerciseId    String    @map("exercise_id") @db.Uuid
+  setNumber     Int       @map("set_number")
+  repsCompleted Int       @map("reps_completed")
+  loadKg        Decimal?  @map("load_kg") @db.Decimal(6, 2)
+  executedAt    DateTime  @map("executed_at") @db.Timestamptz
+
+  workoutLog    WorkoutLog @relation(fields: [workoutLogId], references: [id], onDelete: Cascade)
+  exercise      Exercise   @relation(fields: [exerciseId], references: [id])
+
+  @@map("workout_log_sets")
+}
+
+model FeedPost {
+  id           String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  studentId    String    @map("student_id") @db.Uuid
+  workoutLogId String?   @map("workout_log_id") @db.Uuid
+  content      String?   @db.Text
+  imageUrl     String?   @map("image_url") @db.VarChar(500)
+  createdAt    DateTime? @default(now()) @map("created_at") @db.Timestamptz
+  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz
+
+  student      User        @relation(fields: [studentId], references: [id])
+  workoutLog   WorkoutLog? @relation(fields: [workoutLogId], references: [id])
+  claps        PostClap[]
+  comments     FeedComment[]
+
+  @@index([createdAt(sort: Desc)])
+  @@map("feed_posts")
+}
+
+model PostClap {
+  id        String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  postId    String    @map("post_id") @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  createdAt DateTime? @default(now()) @map("created_at") @db.Timestamptz
+
+  post      FeedPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@unique([postId, userId])
+  @@map("post_claps")
+}
+
+model FeedComment {
+  id        String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  postId    String    @map("post_id") @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  content   String    @db.Text
+  createdAt DateTime? @default(now()) @map("created_at") @db.Timestamptz
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz
+
+  post      FeedPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@map("feed_comments")
+}
+
+model ClinicalEmbedding {
+  id        String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  studentId String    @map("student_id") @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  content   String    @db.Text
+  embedding Unsupported("vector(1536)")
+  createdAt DateTime? @default(now()) @map("created_at") @db.Timestamptz
+
+  student   User      @relation(fields: [studentId], references: [id])
+
+  @@index([studentId, tenantId])
+  @@map("clinical_embeddings")
+}
